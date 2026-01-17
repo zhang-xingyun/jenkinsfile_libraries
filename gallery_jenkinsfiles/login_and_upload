@@ -1,0 +1,74 @@
+pipeline {
+    agent {
+        kubernetes { //标红部分必须要配置,否则执行不了gallery 命令
+            label "${UUID.randomUUID().toString()}"
+            yaml """
+                metadata:
+                  labels:
+                    some-label: some-label-value
+                    class: KubernetesDeclarativeAgentTest
+                  namespace: scm
+                spec:
+                  nodeSelector:
+                    jenkins-ci: "true"
+                  containers:
+                    - name: gallery
+                      image: hub.test.com/ci/gallery-cli:0.1.9
+                      command:
+                      - cat
+                      tty: true
+            """
+        }
+    }
+    stages{
+        stage('gallery') {
+            environment { //环境变量
+                GALLERY_GROUP = "public"
+                //指定 gallery group，多层级用 . 隔开
+                GALLERY_PROJECT = "test"
+                // 指定gallery project
+                LANG = 'en_US.UTF-8'
+                
+            }
+            steps {
+                container('gallery') {
+                    withCredentials([usernamePassword(credentialsId: '4353062b-ca99-476c-b1d2-c0c5635xxxx', passwordVariable: 'password', usernameVariable: 'username')]) {
+                    gallery_login() //登录
+                    exec_upload() //执行上传
+                }
+                   
+                    
+                }
+            }
+        }
+    }
+}
+
+def gallery_login() {
+    token = sh (script: "curl https://gallery.test.com/api/auth/token-create -X POST -d username=${username} -d password='$password' | sed -E \'s/.*\"token\":\"?([^,\"]*)\"?.*/\\1/\'",returnStdout: true)
+    //保存token
+    sh """
+        mkdir -p /var/run/gallery
+        touch /var/run/gallery/token
+        echo ${token} > /var/run/gallery/token
+    """
+    
+}
+
+def upload_process(){
+    sh """
+    touch test.c
+    gallery-cli upload --filename test.c --version 1.0.0
+    """
+}
+
+def exec_upload() {
+    if (env.GIT_AUTHOR_NAME) {
+        withEnv(["GIT_AUTHOR_NAME=${env.username}"]){
+            upload_process()
+        }
+    }else{
+        upload_process()
+    }
+    
+}

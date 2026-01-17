@@ -1,0 +1,29 @@
+//Coverity全量扫描函数
+def coverity(){
+    dir("${WORKSPACE}") {
+        sh 'pwd'
+    try {
+        sh '''
+            repo_path=`echo ${gitlabSourceRepoSshUrl} | sed 's/.git//g' | sed 's/gitlab.test.com://g'`
+            
+            //Coverity安装环境设置
+            coverity_tool_path='/home/ci-cache/synopsys/coverity/tools/'         
+            export PATH=${coverity_tool_path}cov-analysis-linux64/bin:$PATH            
+            export COVERITY_UNSUPPORTED_COMPILER_INVOCATION=1
+            
+            //设置编译器，根据项目编译器类型修改            
+            cov-configure --comptype gcc --compiler gcc --template
+            cov-configure --template --compiler c++ --comptype g++
+            
+            // build.sh为项目编译脚本，自行修改。--dir 指向编译临时缓存路径，可以自定义改动。
+            cov-build --dir ~/tmp bash -ex build.sh
+            cov-analyze --dir ~/tmp --all
+            cov-format-errors --dir ~/tmp --text-output-style oneline >> ${WORKSPACE}/analyze_result.txt
+            cat ${WORKSPACE}/analyze_result.txt
+            
+            //上传Coverity扫描结果，如果需要上传改动用户名和密码以及stream
+            cov-commit-defects --dir ~/tmp --url http://coverity-earth.test.com:8080 --user 用户名 --password 密码 --stream 'stream名称'
+       '''
+
+    }
+}

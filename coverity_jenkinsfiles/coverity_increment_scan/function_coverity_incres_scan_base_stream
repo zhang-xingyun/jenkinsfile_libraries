@@ -1,0 +1,33 @@
+def covetiry(){
+    sh 'rm -rf /home/jenkins/workspace/coverity'
+    dir("/home/jenkins/workspace/coverity") {
+        sh 'pwd'
+        sh 'cp -a ${WORKSPACE}/. .'
+        sh '''#!/bin/bash -ex
+            coverity_tool_path='/home/ci-cache/synopsys/coverity/tools/'
+            repo_path=`echo ${GIT_URL} | sed 's/.git//g' | sed 's/gitlab.test.com://g'`
+            #repo_path='auto/holm/holm/navinet_localization'
+            echo ${repo_path}
+            // stream_path是按照仓库和分支用|分隔的字符串，如果不是按照这种规则建的stream需要单独制定stream
+            stream_path=`echo ${repo_path} | sed 's/\\//|/g'`
+            stream_path=${stream_path}\\|${BRANCH_NAME}
+            echo ${stream_path}
+            
+            //指定全量缓存路径，如果有固定的路径上的缓存可用(比如daily coverity)，可以直接指定，如果不存在，则需要重新生成全量缓存
+            build_cache_path=/home/jenkins/workspace/local_build_cache
+            
+            //Coverity安装环境设置
+            export PATH=${coverity_tool_path}cov-analysis-linux64/bin:$PATH
+            export COVERITY_UNSUPPORTED_COMPILER_INVOCATION=1
+            
+            //设置编译器，根据项目编译器类型修改
+            cov-configure --template --compiler aarch64-linux-gnu-gcc --comptype gcc
+            cov-configure --template --compiler aarch64-linux-gnu-g++ --comptype g++
+            cov-configure --comptype prefix --compiler ccache
+
+            // cov-run-desktop命令根据本地全量缓存，和远端stream的最新结果，再按照改动文件列表分析出这次的增量问题
+            cd /home/jenkins/workspace/coverity
+            cov-run-desktop --dir ${build_cache_path} --url http://coverity-earth.test.com:8080 --auth-key-file ${coverity_auth_key_path} --stream ${stream_path} --reference-snapshot latest --text-output analyze_result.txt --text-output-style multiline --all --json-output-v6 analyze_result.json --local-status-regex local --include-missing-locally true --file-not-regex /home/softwares/ --ignore-uncapturable-inputs true --strip-path `pwd` @@${WORKSPACE}/file_list.txt
+        '''
+    }
+}

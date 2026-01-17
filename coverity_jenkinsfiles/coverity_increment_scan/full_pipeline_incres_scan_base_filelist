@@ -1,0 +1,270 @@
+
+peline {
+    agent { // 2~33行 编译环境初始化
+        kubernetes {
+            label "${UUID.randomUUID().toString()}"
+            yaml """
+                metadata:
+                  labels:
+                    some-label: some-label-value
+                    class: KubernetesDeclarativeAgentTest
+                  namespace: scm
+                spec:               
+                  nodeSelector:
+                    jenkins-ci: "true"
+                  containers:
+                    - name: prepare
+                      image: hub.test.com/builder/cicd-common-tool:v12
+                      command:
+                      - cat
+                      tty: true
+                      env:
+                        - name: CONTAINER_ENV_VAR
+                          value: prepare
+                      volumeMounts:
+                        - name: build-cache
+                          mountPath: /home/ci-cache
+                  volumes:
+                    - name: build-cache
+                      hostPath:
+                        path:  /gpfs-test/cicd
+                
+            """
+        }
+    }
+    stages{
+        stage('lanuch') {
+            steps {
+                container('prepare') {
+                    script {
+                        sh 'env'
+                        println Jenkins.instance.getNode("${env.NODE_NAME}").toComputer().getLog()
+                        try{
+                            PH_BRANCH_NAME = sh (script: 'curl -s https://cr.test.com/api/differential.diff.search -d api.token=xxxx -d constraints[ids][0]=$DIFF_ID | python3 -c "import sys, json; print(json.load(sys.stdin)[\'result\'][\'data\'][0][\'fields\'][\'refs\'][1][\'name\'])"',returnStdout: true).trim().replaceAll("/", "%2F")
+                        }catch (Exception err){
+                            PH_BRANCH_NAME = sh (script: 'curl -s https://cr.test.com/api/differential.diff.search -d api.token=xxxx -d constraints[ids][0]=$DIFF_ID | python3 -c "import sys, json; print(json.load(sys.stdin)[\'result\'][\'data\'][0][\'fields\'][\'refs\'][0][\'name\'])"',returnStdout: true).trim().replaceAll("/", "%2F")
+                        } 
+                        if (!env.DIFF_ID) {
+                            updateGitlabCommitStatus name: "${env.JOB_NAME}", state: 'running'
+                        }
+                        else {
+                            process_ph()
+                        }
+                        get_code()
+                        
+                        coverity()
+                    }
+                }
+            }
+        }
+        stage('building') { //57~65 行是编译环节
+            steps {
+                container('prepare') { //括号里的是23行定义的 name
+                    script {
+                        sh '''
+                        echo php
+                        '''  //执行编译脚本，实际编译时需要修改
+                    }
+                }
+            }
+        }
+    }
+    options {
+      gitLabConnection('Gitlab connector by robot')
+    }
+    parameters {  //定义参数，这几个参数是必须的
+        string defaultValue: '', description: 'Enter gitlabSourceRepoSshUrl', name: 'gitlabSourceRepoSshUrl', trim: true
+        string defaultValue: '', description: 'Enter PH DIFF_ID', name: 'DIFF_ID', trim: true
+        string defaultValue: '', description: 'Enter PH PHID', name: 'PHID', trim: true
+        string defaultValue: '', description: 'Enter PH REVISION ID', name: 'REVISION_ID', trim: true
+    }
+    environment { //环境变量
+        LANG = 'en_US.UTF-8'
+    }
+    post { //79~145 根据构建结果执行不同的后续步骤，没有特殊需求不用修改
+        failure {
+            container('prepare') {
+                script {
+                    if (!env.DIFF_ID) {
+                        updateGitlabCommitStatus name: "${env.JOB_NAME}", state: 'failed'
+                    }
+                }
+            }
+        }
+        success {
+            container('prepare') {
+                script {
+                    if (!env.DIFF_ID) {
+                        updateGitlabCommitStatus name: "${env.JOB_NAME}", state: 'success'
+                    }
+                    else {
+                        change_ph_status()
+                    }
+                }
+            }
+        }
+        unstable {
+            container('prepare') {
+                script {
+                    if (!env.DIFF_ID) {
+                        updateGitlabCommitStatus name: "${env.JOB_NAME}", state: 'success'
+                    }
+                    else {
+                        change_ph_status()
+                    }
+                }
+            }
+        }
+        aborted {
+            container('prepare') {
+                script {
+                    if (!env.DIFF_ID) {
+                        updateGitlabCommitStatus name: "${env.JOB_NAME}", state: 'canceled'
+                    }
+                }
+            }
+        }
+        always {
+            container('prepare') {
+                script {
+                       
+                    if (env.DIFF_ID) {
+                        try {
+                            timeout(time: 10, unit: 'SECONDS') {
+                                step([$class: 'PhabricatorNotifier', commentOnSuccess: true, commentWithConsoleLinkOnFailure: true, customComment: true, commentFile: '.phabricator-comment', commentSize: '999999999'])
+                            }
+                        }
+                        catch (Exception e) {
+                            try {
+                                timeout(time: 10, unit: 'SECONDS') {
+                                    step([$class: 'PhabricatorNotifier', commentOnSuccess: true, commentWithConsoleLinkOnFailure: true])
+                                }
+                            }
+                            catch (Exception f) {
+                                echo "finish"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+//148~215是函数，pipline中通过函数名调用，没有特殊需求不用修改
+def process_ph() {
+    sh '''
+        curl https://cr.test.com/api/differential.revision.edit \
+            -d api.token=xxxx \
+            -d transactions[0][type]=comment \
+            -d transactions[0][value]="build job is running \n click this link then redirect to build job: \n ${BUILD_URL}" \
+            -d objectIdentifier=$REVISION_ID
+    '''
+    addShortText(text: "Link to PH D${env.REVISION_ID}", padding: "1", border: "0", margin: "0px", background: "transparent", color: "blue", link: "https://cr.test.com/D${env.REVISION_ID}")
+    title = get_ph_title()
+    title = title.replaceAll("\\[Build Not Finish Or FAIL DO NOT ACCEPT\\]", "")
+    title = "[Build Not Finish Or FAIL DO NOT ACCEPT]" + title
+    change_ph_title(title,"${env.REVISION_ID}")
+}
+
+def get_ph_title() {
+    title = sh (script: 'curl -s https://cr.test.com/api/differential.query -d api.token=xxxx -d ids[0]=$REVISION_ID | python3 -c "import sys, json; print(json.load(sys.stdin)[\'result\'][0][\'title\'])"',returnStdout: true)
+    return title
+}
+
+def change_ph_title(title_message,revision_id) {
+    title_message = java.net.URLEncoder.encode(title_message, "UTF-8")
+    sh """
+        curl https://cr.test.com/api/differential.revision.edit \
+            -d api.token=xxxx \
+            -d transactions[0][type]=title \
+            -d transactions[0][value]=${title_message} \
+            -d objectIdentifier=${revision_id}
+    """
+}
+
+def change_ph_status() {
+    title = get_ph_title()
+    title = title.replaceAll("\\[Build Not Finish Or FAIL DO NOT ACCEPT\\]", "")
+    change_ph_title(title,"${env.REVISION_ID}")
+}
+def get_code() {
+    echo "push process"
+    checkout([
+        $class: 'GitSCM', 
+        branches: [[name: "origin/${PH_BRANCH_NAME}"]], 
+        doGenerateSubmoduleConfigurations: false, 
+        extensions: [
+            [$class: 'CloneOption', depth: 0, noTags: false, reference: '', shallow: false], 
+            [$class: 'SubmoduleOption', disableSubmodules: false, parentCredentials: true, recursiveSubmodules: true, reference: '', trackingSubmodules: true], 
+            [$class: 'AuthorInChangelog'],
+            [$class: 'UserIdentity', email: 'xxxxx.xx@test.com', name: 'xxxx.xx'],
+        ], 
+        submoduleCfg: [], 
+        userRemoteConfigs: [[credentialsId: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxx', url: "${env.gitlabSourceRepoSshUrl}"]]
+    ])
+    if (env.REVISION_ID) {
+        echo "apply patch from ph"
+        try{
+            PH_BRANCH_NAME = sh (script: 'curl -s https://cr.test.com/api/differential.diff.search -d api.token=xxxx -d constraints[ids][0]=$DIFF_ID | python3 -c "import sys, json; print(json.load(sys.stdin)[\'result\'][\'data\'][0][\'fields\'][\'refs\'][1][\'name\'])"',returnStdout: true).trim().replaceAll("/", "%2F")
+        }catch (Exception err){
+            PH_BRANCH_NAME = sh (script: 'curl -s https://cr.test.com/api/differential.diff.search -d api.token=xxxx -d constraints[ids][0]=$DIFF_ID | python3 -c "import sys, json; print(json.load(sys.stdin)[\'result\'][\'data\'][0][\'fields\'][\'refs\'][0][\'name\'])"',returnStdout: true).trim().replaceAll("/", "%2F")
+        } 
+        sh """
+            echo "PH_BRANCH_NAME: ${PH_BRANCH_NAME}"
+            git config --global user.name xxxx.xx
+            git config --global user.email xxxxx.xx@test.com
+            git reset --hard origin/"${PH_BRANCH_NAME}"
+            git clean -fd -f
+            arc patch --diff "$DIFF_ID" --nobranch --force --conduit-uri=https://cr.test.com/ --conduit-token=xxxx
+        """
+    }
+}
+def coverity(){
+    dir("${WORKSPACE}") {
+        sh 'pwd'
+    try {
+        sh '''
+            python3 tools/get_changed_lines.py
+            repo_path=`echo ${gitlabSourceRepoSshUrl} | sed 's/.git//g' | sed 's/gitlab.test.com://g'`
+            echo ${repo_path}
+            yum install -y gcc gcc-c++ make automake
+            yum install cmake3 -y
+            coverity_tool_path='/home/ci-cache/synopsys/coverity/tools/'
+            build_cache_path=/home/jenkins/agent/workspace/local_build_cache
+            build_cache_path_tmp='/home/jenkins/agent/workspace/local_build_cache_tmp'
+            make_cache='/home/jenkins/agent/workspace/make_cache'
+
+            
+            export PATH=${coverity_tool_path}cov-analysis-linux64-2021.12.0/bin:$PATH
+            
+            export COVERITY_UNSUPPORTED_COMPILER_INVOCATION=1
+            
+            cov-configure --comptype gcc --compiler gcc --template
+            cov-configure --template --compiler c++ --comptype g++
+
+            cov-build --dir ~/tmp bash -ex build.sh
+            
+        '''
+    }
+    catch (Exception e) {
+        echo "cov-build success"
+    }
+    sh '''
+            coverity_tool_path='/home/ci-cache/synopsys/coverity/tools/'
+            build_cache_path=/home/jenkins/agent/workspace/local_build_cache
+            build_cache_path_tmp='/home/jenkins/agent/workspace/local_build_cache_tmp'
+            make_cache='/home/jenkins/agent/workspace/make_cache'
+            
+            export PATH=${coverity_tool_path}cov-analysis-linux64-2021.12.0/bin:$PATH
+            export COVERITY_UNSUPPORTED_COMPILER_INVOCATION=1
+            cov-configure --comptype gcc --compiler gcc --template
+            cov-configure --template --compiler c++ --comptype g++
+            cov-analyze --dir ~/tmp --all
+            cov-format-errors --dir ~/tmp --text-output-style oneline >> ${WORKSPACE}/analyze_result.txt
+            cov-format-errors --dir ~/tmp  --sort impact --strip-path ${WORKSPACE} --json-output-v8 ~/tmp/coverity_output.json
+            cat ${WORKSPACE}/analyze_result.txt
+            python3 tools/parse_cov_issue.py -f /tmp/file_list.json -c ~/tmp/coverity_output.json -l Medium
+       '''
+
+    }
+}Ncres_scan_base_filelist

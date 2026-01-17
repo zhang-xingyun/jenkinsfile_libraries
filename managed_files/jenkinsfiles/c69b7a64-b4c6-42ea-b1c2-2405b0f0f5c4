@@ -1,0 +1,49 @@
+node("SD_MANAGE_FILE") {
+    sh 'echo start'
+    sh 'pwd'
+    sh 'ls'
+    deleteDir()
+    def repo_name = "${env.JOB_NAME}".split('/')[-2].replace('%2F', '/')
+    def repo_branch = "${env.JOB_NAME}".split('/')[-1].replace('%2F', '/')
+    
+    sh 'env'
+    
+    if(env.TAG_NAME){
+        if (repo_name != 'matrix'){
+            repo_branch = get_repo_branch_by_tag(repo_name, env.TAG_NAME)
+        }
+    }
+    
+    checkout([$class: 'GitSCM', branches: [[name: '*/master']], doGenerateSubmoduleConfigurations: false, extensions: [[$class: 'RelativeTargetDirectory', relativeTargetDir: 'cicd']], submoduleCfg: [], userRemoteConfigs: [[credentialsId: 'xxxx', url: 'git@gitlab.test.com:auto/app/devops/cicd.git']]])
+    check_groovy_file="cicd/build/${repo_name}/${repo_branch}/Jenkinsfile"
+    println check_groovy_file
+    if(fileExists(check_groovy_file)){
+        load "${check_groovy_file}"
+    }else{
+        echo "jenkinsfile not exist!"
+        load "cicd/build/${repo_name}/default/Jenkinsfile"
+    }
+}
+
+
+def get_repo_url(repo){
+    repo_map = []
+    return repo_map[repo]
+}
+
+def get_repo_credential(repo){
+    repo_map = []
+    return repo_map[repo]
+}
+
+def get_repo_branch_by_tag(repo_name, repo_tag){
+    repo_url = get_repo_url(repo_name)
+    repo_credential = get_repo_credential(repo_name)
+    checkout([$class: 'GitSCM', branches: [[name: '*/master']], doGenerateSubmoduleConfigurations: false, extensions: [[$class: 'RelativeTargetDirectory', relativeTargetDir: "${repo_name}"]], submoduleCfg: [], userRemoteConfigs: [[credentialsId: "${repo_credential}", url: "${repo_url}"]]])
+    dir(repo_name){
+        sh 'git checkout master'
+        def branch = sh (script: "git branch -a --contains ${repo_tag}",returnStdout: true).trim().split('origin/')[-1]
+        echo branch
+        return branch
+    }
+}

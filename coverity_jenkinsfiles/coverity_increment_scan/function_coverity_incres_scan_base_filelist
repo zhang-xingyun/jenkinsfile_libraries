@@ -1,0 +1,28 @@
+def coverity(){
+    dir("${WORKSPACE}") {
+        sh 'pwd'
+    try {
+        sh '''
+            // 获取改动文件列表 get_changed_lines.py in https://gitlab.test.com/sdp_public/jenkinsfile_libraries/coverity_increment_scan/tools
+            python3 tools/get_changed_lines.py
+            repo_path=`echo ${gitlabSourceRepoSshUrl} | sed 's/.git//g' | sed 's/gitlab.test.com://g'`
+
+            //Coverity安装环境设置
+            coverity_tool_path='/home/ci-cache/synopsys/coverity/tools/'
+            export PATH=${coverity_tool_path}cov-analysis-linux64/bin:$PATH
+            export COVERITY_UNSUPPORTED_COMPILER_INVOCATION=1
+            
+            //设置编译器，根据项目编译器类型修改
+            cov-configure --comptype gcc --compiler gcc --template
+            cov-configure --template --compiler c++ --comptype g++
+            
+            // build.sh为项目编译脚本，自行修改。--dir 指向编译临时缓存路径，可以自定义改动。
+            cov-build --dir ~/tmp bash -ex build.sh
+            cov-analyze --dir ~/tmp --all
+            cov-format-errors --dir ~/tmp  --sort impact --strip-path ${WORKSPACE} --json-output-v8 ~/tmp/coverity_output.json
+            
+            // 分析跟改动列表相关的问题 parse_cov_issue.py in https://gitlab.test.com/sdp_public/jenkinsfile_libraries/coverity_increment_scan/tool
+            python3 tools/parse_cov_issue.py -f /tmp/file_list.json -c ~/tmp/coverity_output.json -l Medium
+       '''
+    }
+}
