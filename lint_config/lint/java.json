@@ -1,0 +1,12 @@
+{
+  "type": "checkstyle",
+  "include": "(\\.java$)",
+  "bin": [
+    "-jar",
+    "checkstyle-6.13-all.jar"
+  ],
+  "flags": [
+    "-c",
+    "google_checks.xml"
+  ]
+}

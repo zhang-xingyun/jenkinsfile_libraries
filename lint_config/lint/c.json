@@ -1,0 +1,22 @@
+{
+  "type": "cpplint",
+  "severity": {
+    "whitespace/tab": "disabled",
+    "whitespace/comments": "disabled",
+    "whitespace/empty_conditional_body": "disabled",
+    "readability/casting": "disabled",
+    "runtime/int": "disabled",
+    "build/include_subdir": "disabled",
+    "build/header_guard": "disabled"
+  },
+  "flags": [
+    "--extensions=C,c,h",
+    "--linelength=120"
+  ],
+  "include": [
+    "(\\.C$)",
+    "(\\.c$)",
+    "(\\.h$)"
+  ],
+  "exclude": []
+}

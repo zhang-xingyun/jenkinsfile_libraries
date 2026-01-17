@@ -1,0 +1,20 @@
+{
+  "type": "cpplint",
+  "severity": {
+    "build/c++11": "disabled"
+  },
+  "flags": [
+    "--extensions=h,h++,hh,hpp,hxx,cc,c++,cpp,cxx"
+  ],
+  "include": [
+    "(\\.h$)",
+    "(\\.h++)",
+    "(\\.hh)",
+    "(\\.hpp$)",
+    "(\\.hxx$)",
+    "(\\.cc$)",
+    "(\\.c++$)",
+    "(\\.cpp$)",
+    "(\\.cxx$)"
+  ]
+}

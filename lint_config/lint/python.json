@@ -1,0 +1,7 @@
+{
+  "type": "flake8",
+  "include": "(\\.py$)",
+  "flags": [
+    "--extend-ignore=E731,W503,E203"
+  ]
+}
